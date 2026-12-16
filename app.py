@@ -16,7 +16,7 @@ PHRASES = ("Continue", "Will continue", "We will continue", "We shall continue")
 CUSTOM = "Custom phrase"
 FULL_NOTE = "Assessment, indications, and plan"
 PLAN_ONLY = "Plan only"
-WORD_FORMAT_VERSION = 2
+WORD_FORMAT_VERSION = 3
 
 _INDICATIONS = (
     r"(?:CLINICAL\s+)?INDICATIONS\s+FOR\s+"
@@ -384,6 +384,7 @@ def note_table_blocks(note_text, action_phrases=()):
 def build_word_note(note_text, action_phrases=()):
     """Return a DOCX using the supplied note's table, font and page formatting."""
     from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
@@ -434,7 +435,11 @@ def build_word_note(note_text, action_phrases=()):
             element.remove(table.rows[0]._tr)
             fill_cell(table.cell(0, 0), content)
         else:
-            fill_cell(table.cell(0, 0), [title], is_heading=True)
+            title_cell = table.cell(0, 0)
+            fill_cell(title_cell, [title], is_heading=True)
+            # Only the main section titles are centered. Diagnosis rows keep their template alignment.
+            if template_index in (0, 1):
+                title_cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
             if len(table.rows) > 1:
                 fill_cell(table.cell(1, 0), content)
         # Headers stay attached to the first plan line. Longer body rows may
@@ -487,6 +492,7 @@ def build_word_note(note_text, action_phrases=()):
 def build_table_preview(word_bytes):
     """Show the generated Word tables with literal, escaped clinical text."""
     from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
@@ -506,7 +512,8 @@ def build_table_preview(word_bytes):
             if run.underline:
                 content = "<u>" + content + "</u>"
             parts.append(content)
-        return "<p>" + ("".join(parts) or escape(paragraph.text)) + "</p>"
+        opening = '<p style="text-align: center">' if paragraph.alignment == WD_ALIGN_PARAGRAPH.CENTER else "<p>"
+        return opening + ("".join(parts) or escape(paragraph.text)) + "</p>"
 
     blocks = []
     for element in document.element.body:

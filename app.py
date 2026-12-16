@@ -16,7 +16,7 @@ PHRASES = ("Continue", "Will continue", "We will continue", "We shall continue")
 CUSTOM = "Custom phrase"
 FULL_NOTE = "Assessment, indications, and plan"
 PLAN_ONLY = "Plan only"
-WORD_FORMAT_VERSION = 3
+WORD_FORMAT_VERSION = 4
 
 _INDICATIONS = (
     r"(?:CLINICAL\s+)?INDICATIONS\s+FOR\s+"
@@ -25,11 +25,21 @@ _INDICATIONS = (
     r"|(?:CONTINUED\s+)?HOSPITALIZATION"
     r"|HOSPITAL\s+(?:CARE(?:\s+SERVICES)?|SERVICES|ADMISSION))"
 )
+# Match only labels that explicitly identify critical care. General time spent
+# and unrelated attestations should still be omitted from the updated note.
+_CRITICAL_CARE_TIME = re.compile(
+    r"(?P<title>(?:TOTAL\s+)?(?:"
+    r"CRITICAL\s+CARE\s+TIME(?:\s+SPENT)?"
+    r"|TIME\s+SPENT\s+(?:(?:IN|ON|PROVIDING)\s+)?CRITICAL\s+CARE"
+    r")(?:\s*\((?:IN\s+)?MIN(?:UTE)?S?\.?\))?)"
+    r"(?:(?P<sep>\s*[:\u2013\u2014=-])\s*(?P<body>.*)|\s+(?P<value>(?:\d|\*{3}|[@{]).*))?",
+    re.IGNORECASE,
+)
 _EXCLUDED = (
     r"PATIENT\s+(?:INFORMATION|INFO)|DIAGNOSES|SUBJECTIVE|OBJECTIVE"
     r"|INTERVAL\s+EVENTS|OVERNIGHT\s+EVENTS|REVIEW\s+OF\s+SYSTEMS|ROS"
     r"|PHYSICAL\s+EXAM(?:INATION)?|PE|VITAL\s+SIGNS"
-    r"|ATTESTATION|CRITICAL\s+CARE\s+TIME|TIME\s+SPENT"
+    r"|ATTESTATION|TIME\s+SPENT"
 )
 _HEADINGS = re.compile(
     rf"^(?P<label>ASSESSMENT|PLAN|{_INDICATIONS}|CLINICAL\s+INDICATIONS|{_EXCLUDED})"
@@ -78,6 +88,8 @@ def identify_heading(line):
     # Accept Markdown-wrapped headings while leaving their source text intact.
     candidate = re.sub(r"^#{1,6}\s+", "", candidate)
     candidate = re.sub(r"^(\*\*|__)(.+?)\1", r"\2", candidate)
+    if _CRITICAL_CARE_TIME.fullmatch(candidate):
+        return "critical_care_time"
     match = _HEADINGS.fullmatch(candidate)
     if not match:
         return None
@@ -89,6 +101,15 @@ def identify_heading(line):
     if "INDICATIONS" in label:
         return "indications"
     return "excluded"
+
+
+def _is_time_statement(line):
+    """Recognize an explicit critical care duration without a section heading."""
+    return bool(
+        re.match(r"^(?:I\s+(?:personally\s+)?(?:spent|provided)\b|(?:total\s+)?time\s+spent\s*:)", line, re.I)
+        and re.search(r"\bcritical[\s-]+care\b", line, re.I)
+        and re.search(r"(?:\d+|\*{3})\s*(?:min(?:ute)?s?|hours?|hrs?)\b", line, re.I)
+    )
 
 
 def _phrase_pattern(phrase):
@@ -121,7 +142,7 @@ def replace_plan_starters(text, source_phrase, replacement_phrase):
 
 
 def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will continue", input_mode=FULL_NOTE):
-    """Keep assessment/indications/plan and change only plan instruction wording.
+    """Retain critical care time and other included sections. Edit only the plan.
 
     A full-note paste needs a separate PLAN heading. Plan-only input is explicit
     so an unrecognized full note is never silently treated as a plan.
@@ -151,13 +172,27 @@ def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will con
     output = []
     sections = []
     current_section = None
+    awaiting_time = False
     replacements = 0
     for line in lines:
         heading = identify_heading(line)
+        # Epic may put "Time spent: 45 minutes" immediately below the title.
+        # A separate, generic TIME SPENT section still ends the retained text.
+        if awaiting_time and re.match(r"^TIME\s+SPENT\s*(?:$|:)", line, re.I):
+            heading = None
+        if line:
+            awaiting_time = heading == "critical_care_time" and not _heading_parts(line)[1]
         if heading:
             current_section = None if heading == "excluded" else heading
             if current_section and current_section not in sections:
                 sections.append(current_section)
+        # Keep a standalone time statement even within an excluded attestation.
+        # Do not bring the rest of that attestation back into the note.
+        if current_section in (None, "plan") and _is_time_statement(line):
+            if "critical_care_time" not in sections:
+                sections.append("critical_care_time")
+            output.append(line)
+            continue
         if current_section is None:
             continue
         if current_section == "plan":
@@ -168,7 +203,7 @@ def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will con
 
     result = re.sub(r"\n{3,}", "\n\n", "\n".join(output)).strip()
     if not result:
-        raise ValueError("No assessment, clinical indications, or plan text was found.")
+        raise ValueError("No assessment, clinical indications, plan, or critical care time was found.")
     return NoteResult(result, replacements, tuple(sections))
 
 
@@ -273,10 +308,14 @@ def _word_trim_lines(lines):
     return lines
 
 
-def _word_heading_parts(line):
+def _heading_parts(line):
     """Separate an inline section heading from its narrative, without rewriting it."""
     if line.strip().startswith("{"):
         return "", line.strip()
+    time = _CRITICAL_CARE_TIME.fullmatch(line.strip())
+    if time:
+        title = time["title"] + (time["sep"] or "")
+        return title, time["body"] or time["value"] or ""
     match = re.match(r"^(.*?:)\s*(.*)$", line)
     if match:
         return match.group(1), match.group(2)
@@ -369,12 +408,17 @@ def note_table_blocks(note_text, action_phrases=()):
 
     for line in note_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         section = identify_heading(line)
-        if section in ("assessment", "indications", "plan"):
+        if section in ("assessment", "indications", "plan", "critical_care_time"):
             flush()
             kind = section
-            heading, inline = _word_heading_parts(line)
+            heading, inline = _heading_parts(line)
             if inline:
                 lines.append(inline)
+        elif kind in (None, "plan") and _is_time_statement(line):
+            # Keep an unlabelled statement as narrative, outside the diagnosis table.
+            flush()
+            blocks.append({"kind": "critical_care_time", "heading": "", "lines": [line]})
+            kind, heading = None, ""
         else:
             lines.append(line)
     flush()
@@ -460,9 +504,8 @@ def build_word_note(note_text, action_phrases=()):
         kind = block["kind"]
         if kind == "assessment":
             insert_table(0, block["heading"], block["lines"], add_spacer=False)
-        elif kind == "indications" and block["heading"]:
-            # Both care indications use the same blue heading and bordered
-            # narrative row as ASSESSMENT in the user's updated template.
+        elif kind in ("indications", "critical_care_time") and block["heading"]:
+            # Use the same centered blue header and bordered text row as ASSESSMENT.
             previous = body[-2] if len(body) > 1 else None
             if previous is None or previous.tag != qn("w:p") or Paragraph(previous, document).text.strip():
                 insert_spacer()
@@ -555,7 +598,7 @@ def main():
     st.set_page_config(page_title="Epic Plan Updater", layout="wide")
     st.title("Epic Plan Updater")
     st.caption(
-        "Paste your assessment, clinical indications, and plan. "
+        "Paste your assessment, clinical indications, plan, and any critical care time. "
         "Update the plan wording and download a Word note in your usual table layout."
     )
 
@@ -595,7 +638,7 @@ def main():
             st.text_input("Replacement phrase", key="custom_replacement")
             if replacement_choice == CUSTOM else replacement_choice
         )
-    st.caption("Wording changes apply to plan instructions. Assessment and clinical indications keep their wording.")
+    st.caption("Only plan instructions are edited. Critical care time is kept as entered when included.")
 
     def clear_note():
         st.session_state["note_input"] = ""

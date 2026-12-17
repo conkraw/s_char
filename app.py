@@ -16,7 +16,7 @@ PHRASES = ("Continue", "Will continue", "We will continue", "We shall continue")
 CUSTOM = "Custom phrase"
 FULL_NOTE = "Assessment, indications, and plan"
 PLAN_ONLY = "Plan only"
-WORD_FORMAT_VERSION = 4
+WORD_FORMAT_VERSION = 5
 
 _INDICATIONS = (
     r"(?:CLINICAL\s+)?INDICATIONS\s+FOR\s+"
@@ -31,7 +31,7 @@ _CRITICAL_CARE_TIME = re.compile(
     r"(?P<title>(?:TOTAL\s+)?(?:"
     r"CRITICAL\s+CARE\s+TIME(?:\s+SPENT)?"
     r"|TIME\s+SPENT\s+(?:(?:IN|ON|PROVIDING)\s+)?CRITICAL\s+CARE"
-    r")(?:\s*\((?:IN\s+)?MIN(?:UTE)?S?\.?\))?)"
+    r")(?:\s*\((?:IN\s+)?(?P<unit>MIN(?:UTE)?S?|HOURS?|HRS?)\.?\))?)"
     r"(?:(?P<sep>\s*[:\u2013\u2014=-])\s*(?P<body>.*)|\s+(?P<value>(?:\d|\*{3}|[@{]).*))?",
     re.IGNORECASE,
 )
@@ -80,14 +80,17 @@ def normalize_pasted_text(text):
     return "\n".join(lines).strip()
 
 
+def _heading_candidate(line):
+    """Use the same unwrapped label when recognizing and splitting a heading."""
+    candidate = re.sub(r"^#{1,6}\s+", "", line.strip())
+    return re.sub(r"^(\*\*|__)(.+?)\1", r"\2", candidate)
+
+
 def identify_heading(line):
     """Classify explicit note headings without guessing from diagnoses."""
-    candidate = line.strip()
+    candidate = _heading_candidate(line)
     if _INDICATIONS_TOKEN.fullmatch(candidate):
         return "indications"
-    # Accept Markdown-wrapped headings while leaving their source text intact.
-    candidate = re.sub(r"^#{1,6}\s+", "", candidate)
-    candidate = re.sub(r"^(\*\*|__)(.+?)\1", r"\2", candidate)
     if _CRITICAL_CARE_TIME.fullmatch(candidate):
         return "critical_care_time"
     match = _HEADINGS.fullmatch(candidate)
@@ -312,7 +315,7 @@ def _heading_parts(line):
     """Separate an inline section heading from its narrative, without rewriting it."""
     if line.strip().startswith("{"):
         return "", line.strip()
-    time = _CRITICAL_CARE_TIME.fullmatch(line.strip())
+    time = _CRITICAL_CARE_TIME.fullmatch(_heading_candidate(line))
     if time:
         title = time["title"] + (time["sep"] or "")
         return title, time["body"] or time["value"] or ""
@@ -320,6 +323,24 @@ def _heading_parts(line):
     if match:
         return match.group(1), match.group(2)
     return line, ""
+
+
+def _critical_care_lines(heading, lines):
+    """Keep units supplied only in the label when using the fixed Word title."""
+    label = _CRITICAL_CARE_TIME.fullmatch(heading)
+    if not lines or not label or not label["unit"]:
+        return lines
+    if re.search(r"(?<![A-Za-z])(?:min(?:ute)?s?|hours?|hrs?)\b", lines[0], re.I):
+        return lines
+    unit = label["unit"].lower()
+    value = re.fullmatch(r"(\d+(?:\.\d+)?|\*{3,}|@[^@]+@|\{[^}]+\})(\.?)", lines[0])
+    if value:
+        if value[1][0].isdigit() and unit in ("hour", "hours", "minute", "minutes"):
+            unit = unit.rstrip("s") + ("" if float(value[1]) == 1 else "s")
+        first = f"{value[1]} {unit}{value[2]}"
+    else:
+        first = f"({unit}) {lines[0]}"
+    return [first, *lines[1:]]
 
 
 def _word_plan_blocks(lines, action_phrases=()):
@@ -415,7 +436,7 @@ def note_table_blocks(note_text, action_phrases=()):
             if inline:
                 lines.append(inline)
         elif kind in (None, "plan") and _is_time_statement(line):
-            # Keep an unlabelled statement as narrative, outside the diagnosis table.
+            # Keep an unlabelled statement intact in its own time table.
             flush()
             blocks.append({"kind": "critical_care_time", "heading": "", "lines": [line]})
             kind, heading = None, ""
@@ -471,7 +492,7 @@ def build_word_note(note_text, action_phrases=()):
     def insert_spacer():
         body.insert_element_before(deepcopy(spacer), "w:sectPr")
 
-    def insert_table(template_index, title, content, add_spacer=True):
+    def insert_table(template_index, title, content, add_spacer=True, keep_rows=False):
         element = deepcopy(prototypes[template_index])
         body.insert_element_before(element, "w:sectPr")
         table = Table(element, document)
@@ -491,7 +512,7 @@ def build_word_note(note_text, action_phrases=()):
         for row_index, row in enumerate(table.rows):
             is_header = bool(title) and row_index == 0
             trpr = row._tr.get_or_add_trPr()
-            if not is_header:
+            if not is_header and not keep_rows:
                 for cant_split in list(trpr.findall(qn("w:cantSplit"))):
                     trpr.remove(cant_split)
             for height in trpr.findall(qn("w:trHeight")):
@@ -504,12 +525,18 @@ def build_word_note(note_text, action_phrases=()):
         kind = block["kind"]
         if kind == "assessment":
             insert_table(0, block["heading"], block["lines"], add_spacer=False)
-        elif kind in ("indications", "critical_care_time") and block["heading"]:
-            # Use the same centered blue header and bordered text row as ASSESSMENT.
+        elif kind == "critical_care_time" or (kind == "indications" and block["heading"]):
+            if kind == "critical_care_time" and not block["lines"]:
+                continue
             previous = body[-2] if len(body) > 1 else None
             if previous is None or previous.tag != qn("w:p") or Paragraph(previous, document).text.strip():
                 insert_spacer()
-            insert_table(0, block["heading"], block["lines"])
+            if kind == "critical_care_time":
+                # The sample uses the same left-aligned, light-blue table as diagnoses.
+                content = _critical_care_lines(block["heading"], block["lines"])
+                insert_table(2, "CRITICAL CARE TIME:", content, keep_rows=True)
+            else:
+                insert_table(0, block["heading"], block["lines"])
         elif kind == "plan_heading":
             insert_table(1, block["heading"], [])
         elif kind in ("diagnosis", "plan_body"):

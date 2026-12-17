@@ -644,11 +644,26 @@ def main():
         if key not in st.session_state:
             st.session_state[key] = value
 
-    mode_column, label_column = st.columns((3, 2))
+    def clear_note():
+        # Reset patient data before Streamlit redraws the inputs. Keep preferences.
+        for key in ("note_input", "file_label", "note_result", "note_error"):
+            st.session_state[key] = defaults[key]
+
+    def next_patient_button(key):
+        st.button(
+            "Clear for next patient",
+            key=key,
+            on_click=clear_note,
+            help="Clear the note, room label, preview and download. Keep your wording choices and input mode.",
+        )
+
+    mode_column, label_column, clear_column = st.columns((3, 2, 1.6))
     with mode_column:
         input_mode = st.radio("Pasted content", (FULL_NOTE, PLAN_ONLY), key="input_mode", horizontal=True)
     with label_column:
         file_label = st.text_input("Room or file label (optional)", key="file_label", help="Used only for the Word filename.")
+    with clear_column:
+        next_patient_button("clear_above_note")
     note_input = st.text_area(
         "Paste from Epic here",
         key="note_input",
@@ -667,18 +682,8 @@ def main():
         )
     st.caption("Only plan instructions are edited. Critical care time is kept as entered when included.")
 
-    def clear_note():
-        st.session_state["note_input"] = ""
-        st.session_state["note_result"] = None
-        st.session_state["note_error"] = ""
-        st.session_state["file_label"] = ""
-
     current_input = (note_input, source, replacement, input_mode)
-    action, clear = st.columns(2)
-    with action:
-        generate = st.button("Update note", type="primary")
-    with clear:
-        st.button("Clear note", on_click=clear_note)
+    generate = st.button("Update note", type="primary")
 
     if generate:
         st.session_state["note_result"] = None
@@ -721,14 +726,18 @@ def main():
             st.success(f"Updated {count} plan {'phrase' if count == 1 else 'phrases'}.")
         else:
             st.info("No plan phrases needed replacement. Your Word note is ready.")
-        st.download_button(
-            "Download Word note",
-            data=saved["word_bytes"],
-            file_name=word_filename(file_label),
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            key="word_download",
-            type="primary",
-        )
+        download_column, next_column = st.columns(2)
+        with download_column:
+            st.download_button(
+                "Download Word note",
+                data=saved["word_bytes"],
+                file_name=word_filename(file_label),
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                key="word_download",
+                type="primary",
+            )
+        with next_column:
+            next_patient_button("clear_after_download")
         st.subheader("Table preview")
         panel = saved["table_preview"]
         if hasattr(st, "iframe"):

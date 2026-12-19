@@ -16,7 +16,7 @@ PHRASES = ("Continue", "Will continue", "We will continue", "We shall continue")
 CUSTOM = "Custom phrase"
 FULL_NOTE = "Assessment, indications, and plan"
 PLAN_ONLY = "Plan only"
-WORD_FORMAT_VERSION = 6
+WORD_FORMAT_VERSION = 7
 
 INCLUDE_ATTESTATION = "Include attestation"
 NO_ATTESTATION = "No attestation"
@@ -25,6 +25,24 @@ ATTESTATION_TEXT = (
     "resident/physician assistant and with any services involved in a multidisciplinary "
     "fashion. I agree with the resident/physician's assistant documentation with any "
     "exceptions noted below."
+)
+# Each body row is a tuple of cells. Keep Epic fields literal until pasted.
+ATTESTATION_TABLES = (
+    ("ATTESTATION", ((ATTESTATION_TEXT,),)),
+    ("SUBJECTIVE", ()),
+    ("INTERVAL EVENTS", (('{overnightevents:45212::"There were no acute events overnight."}',),)),
+    ("REVIEW OF SYSTEMS", (("{ACKROS:45449}",),)),
+    ("OBJECTIVE", ()),
+    ("PHYSICAL EXAMINATION", (
+        ("Neurologic Examination:", "{ACKNEUROEXAM:45450}"),
+        ("Respiratory Examination:", "{ACKRESPEXAM:45451} "),
+        ("Cardiovascular Examination:", "{ACKCVEXAM:45452}"),
+        ("Abdominal Examination:", "{ACKABDEXAM:45453}"),
+    )),
+)
+ATTESTATION_BLOCK = "\n\n".join(
+    "\n".join([title] + ["\t".join(row) for row in rows])
+    for title, rows in ATTESTATION_TABLES
 )
 
 _INDICATIONS = (
@@ -219,12 +237,14 @@ def update_note(
     if not result:
         raise ValueError("No assessment, clinical indications, plan, or critical care time was found.")
     if include_attestation:
-        result = f"ATTESTATION\n{ATTESTATION_TEXT}\n\n{result}"
-        sections.insert(0, "attestation")
+        result = f"{ATTESTATION_BLOCK}\n\n{result}"
+        sections[:0] = [title.lower().replace(" ", "_") for title, _ in ATTESTATION_TABLES]
     return NoteResult(result, replacements, tuple(sections))
 
 
 
+# Blank Word tables 0 to 2 are the existing note layouts. Tables 3 to 8
+# are the six layouts before ASSESSMENT, in the same order as ATTESTATION_TABLES.
 _WORD_TEMPLATE = (
     'UEsDBBQAAAAIAEqOel1WIj5+DwEAACIDAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbLVSO0/DMBD+K5bXKnHLgBBq'
     '0oHHCAzlB1jOJbHwS75raf49l6R0QIUOwGLJ/p5ne705eCf2kNHGUMlVuZQCgomNDV0lX7ePxY0USDo02sUAlRwA'
@@ -234,70 +254,73 @@ _WORD_TEMPLATE = (
     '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'
-    'puarF5sXUEsDBBQAAAAIAEqOel1Bw5vlmAIAAGkSAAARAAAAd29yZC9kb2N1bWVudC54bWztWFtP2zAUft+vqPLS'
-    'J3AphTFEQFzHpE1CsI1n13ESa45PZLuU8ut3fEkaKrQxtnUXpZViH5/b53Ox2xwc3VdycMe1EaDS4dbmaDjgikEm'
-    'VJEOP3282NgbDoylKqMSFE+HC26GR4evDub7GbBZxZUdoAVl9udpUlpb7xNiWMkrajah5gp5OeiKWiR1Qeags1oD'
-    '48agg0qS8Wi0SyoqVBLN6OeYgTwXjJ9FAMGI5pJa3IQpRW2SQwQ4hWzhRjuVcbjScXI7mDvAowRHu6h5mtCZhYRE'
-    '9juVBYGNnaVEdk9bgfd0ATPbsnJxz7OWecql/EC9K8lzGyxtjZ4ypUVRfkOArNpzrgG+oNwdlYgfP04pF9rYa2h2'
-    'JGmX8sxTkLNKdfiPFhRcnmCKW+pzQ7UY2si91SJz0wJHtBGxb08QfSvcyNigpKOyvuRxux78eNLabyRYeDbUbdf6'
-    'E3lgJ1hOWLqegLox7EpLcqdgHtJk4ic1ZTxuj4EE3U14TNKLdKdgLVQv1dbdePyYMlnZvymzxhCTnOpVFV8IErl7'
-    '58fHZyetiRDr2j/C3DlFKKhAc8t1UzMCu9/nLBLXM/mobWIOpyEspyY48Kukta2/I4mIAq6wFFQj0lgqfWH9pYV1'
-    'ce6+v7qwVmrnGeVB2hN/Lc7X5qa/xvprrD9t/p9rjHRbuu/sP9/ZjCp7U0th+3ZeezufvTkfX2wH/3fHUhSq1cN/'
-    'eFz/y43e19lvr7N1lMzP/BI1nNkIo7h5iInd2QuuSpyPo1vQAsGnicTzzTBa8xCqusDzdeDzjMKTIOvjtyRDMpa0'
-    'S+ySKjnN3E5fj8OZC2A7ZDGzMQ7eHUbbLBPgZPxyBsydnDE6V8IyhL6925zCzSZJ8+qFLF8SHX4FUEsDBBQAAAAI'
-    'AEqOel1c8sFrywAAACECAAAcAAAAd29yZC9fcmVscy9kb2N1bWVudC54bWwucmVsc62RzQrCMBCEXyXs3aZVEBGj'
-    'FxG8Sn2AkG5/sE1CdhX79gZ/sAURDx5nl/1mmF1trl0rLhiocVZBlqQg0BpXNLZScMx3kwUIYm0L3TqLCnok2KxX'
-    'B2w1xxOqG08iMiwpqJn9UkoyNXaaEufRxk3pQqc5ylBJr81JVyinaTqXYciAMVPsCwVhX2Qg8t7jL2xXlo3BrTPn'
-    'Di1/sJDEfRvji1yHClnBQyeRA/Kz/fSf9hxv8e1+l49h9i3D7K8VIHN87bCE5+QVQY5eu74BUEsDBBQAAAAIAEqO'
-    'el2oGiOq9wEAAHEEAAAPAAAAd29yZC9zdHlsZXMueG1sfVNNb+IwEL3vr0C55AROEOpS1FBRKtQedlVtQXse4kli'
-    'rT+ytlNgf/06dkIppZziefPmvfGMc3e/F3zwhtowJbM4HSXxAGWuKJNlFm/Wq+E0HhgLkgJXErP4gCa+n3+7282M'
-    'PXA0A1cvzWyXRZW19YwQk1cowIxUjdLlCqUFWBfqkuyUprVWORrj5AUn4yS5IQKYjOZOkKr8EQtouD2qppNPuoLl'
-    'WhlV2FGuBFFFwXL0yk4tTfxJcK+nX3Sn10X+s1LS6e9mYHLG1k4Ts0gwqfTTQhoWuQyCsQvD4GKyag8XM7mxJ/AD'
-    'oywireMf1NKl34Bn0ThA5t8RmPTI0pxjHGTZYyiHm9fT5k6grbPKItDD14UvTCczzkqwjXbraSOvEJao6dLdH/e2'
-    'Ad6SSTcYcj6u+jzyXdaQM98UFBZ1FqU3SdsBZ+5pROPv0z741XAHQGNVZ1J3Jqey5MPK5/2TchL2ULvyGjSUGuqq'
-    'VaWB5izbyBOfaRb9bJ9XWLcEgf24OtiP8e/KP8HQhy/8bGVhy/GKzbrNX/UaeEpwbNiLZkoze+g5t7fdmlGwJ0Yp'
-    'ykCUFaP4u0K5MUg9ZLc8zNodniV1Au7X8kMOndI9RD1xiZz/gMBW9ddUjoUN2TSZXshvlbVKfF2vWVldESAfmyHH'
-    'S7zPuz+Z+X9QSwMEFAAAAAgASo56XabG3jA/AQAAYQMAABEAAAB3b3JkL3NldHRpbmdzLnhtbLWTPU/DMBCGd35F'
-    'lCUTdVoEQlHTCoaoIBWGFjG78aU9Yfsi+9IQfj3XMnRAsFTdbN/H8+q983T+6WyyhxCRfJmNR3mWgK/JoN+W2du6'
-    'ur7PksjaG23JQ5kNELP57GraFxGYJSsm0sHHoi/THXNbKBXrHTgdR9SCl1hDwWmWa9iqnoJpA9UQo5Q6qyZ5fqec'
-    'Rp/OpGVNrtV8Oq1+EElfeO2gTH9ecYMWeViSgVRCXcBfaId1oEgNj6REUdNgDUf4oWCvbZmOb1P1N4jEkYAG1npj'
-    'YcWDhYo8r/ALHrx57iKjdBQl5M9Q8J8A8Afyqzi4HlqoQHMXIF4IZuiFuLLYLjEECk/egOeLwbBpIAgANcOys4yB'
-    '+qPPC9BGFvFC3C7CuyRP8vHNOuj645GYyS2GdidenzfJ/MBVp/VVp88x+wZQSwMEFAAAAAgASo56XdBVdpL5BgAA'
-    'DSIAABUAAAB3b3JkL3RoZW1lL3RoZW1lMS54bWztWluP28YVfi/Q/zDgu8yLRF0My4Gucexde7G7dpHHETkixxpy'
-    'iJnR7gpFgMJ56kuAAGmRhwToWx+CoAEaoEFf+mMM2GjTH9HhkKI40tCXeB0Y6O4Cu5rh9535eM6ZM0eU7nx0lRBw'
-    'gRjHNB1a7i3HAigNaIjTaGg9Pp+3+hbgAqYhJDRFQ2uDuPXR3d/+5g68LWKUICD5Kb8Nh1YsRHbbtnkgpyG/RTOU'
-    'ymtLyhIo5JBFdsjgpbSbENtznK6dQJxaIIWJNPtoucQBAue5Sevu1viMyD+p4PlEQNhZoFasMxQ2XLn5P77hE8LA'
-    'BSRDS64T0stzdCUsQCAX8sLQctSPZd+9Y1ckIhq4Nd5c/ZS8khCuPMVj0aIiOjOv33Er+15h/xA36+e/lT0FgEEg'
-    '79Q9wLp+1+l7JbYGKl4abA96blvH1+y3D+0PumOvo+HbO3zn8B7ng9nU1/CdHd4/wI8cbzxoa3h/h+8e4DuzUc+b'
-    'aXgFiglOV4fobq/f75boCrKk5J4RPuh2nd60hO9Qdi27Cn4qmnItgU8pm0uACi4UOAVik6ElDCRulAnKwRTzjMCN'
-    'BTKYUi6nHc91ZeJ1HK/6VR6HtxGssYupgB9M5XoADxjOxNC6L61aNciLn356/uzH58/+8fzzz58/+xs4wlEsDLx7'
-    'MI3qvJ//+uV/v/0D+M/f//LzV38y43kd//L7P778579eZV5osv78w8sff3jx9Rf//u4rA3zE4KIOP8cJ4uAhugSn'
-    'NJE3aFgALdjbMc5jiOuMURpxmMKcY0DPRKyhH24ggQbcGOl+fMJkuTABP14/1QSfxWwtsAH4IE404DGlZEyZ8Z4e'
-    '5GvVvbBOI/PibF3HnUJ4YVp7shfl2TqTeY9NJicx0mSeEBlyGKEUCZBfoyuEDLRPMdb8eowDRjldCvApBmOIjS45'
-    'xwthJt3DiYzLxiRQxlvzzfETMKbEZH6KLnSk3BuQmEwiornxY7gWMDEqhgmpI4+giE0izzYs0BzOhYx0hAgFsxBx'
-    'buI8YhtN7gMo65Yx7Mdkk+hIJvDKhDyClNaRU7qaxDDJjJpxGtexn/CVTFEITqgwiqD6DsnHMg4wbQz3E4zE2+3t'
-    'x7IMmRMkv7Jmpi2BqL4fN2QJkcn4iCVaiR0xbMyO8TrSUvsIIQIvYYgQePyJCU8zahZ9P5ZV5R4y+eY+1HM1H6eI'
-    'y14pb24MgcVcS9kzFNEGPcebvcKzgWkCWZPlhys9ZWYLJjejKV9JsNJKKWb5pjWLeMQT+EZWT2KopVU+5uZ83bD0'
-    'bfeY5Dz9BRz01hxZ2N/YN+eQIHPCnEMMjkzlVlLWZkq+nRRtbeQt9U27C4O91/QkOH1NB/TrdT6yv3jxzbfvrdu5'
-    '/j6nqZTsdzdNuP2eZkJZiD/8lmYK1+kJkqfITUdz09H8P3Y0Tfv5po+56WNu+phfrY/ZtS52/TGPspI0PvNZYkLO'
-    'xIagI66aHi73fjiXk2qgSNUjpiyWL8vlNFzEoHoNGBW/wyI+i2Eml3HVChEvTUccZJTLxslqtK3arnVyTMPyCZ67'
-    'faopCVDs5h2/mpdNmihmu73dI9DKvBpFvC7AV0bfXERtMV1E2yCi134zEa5zXSoGBhV991Uq7FpU5OEEYP5A3O8U'
-    'imS6yZQO8zgV/G10rz3STc7Ub9sz3N6gc22R1kTU0k0XUUvDWB4e+9PXHOvBwBxqzyij138fsbYPawNJ9RG4zDX1'
-    'cjsBzIbWUr5jki+TTBrkeamCJEqHViBKT/+S0pIxLqaQxwVMXSockGCBGCA4kclejwNJa+IGctN8qOK8PAgfmjh7'
-    'P8pouUSBaJjZDeW1wojx6juC8wFdS9FncXgJFmTNTqF0lN9z8+iGmIsq1CFmtezeeXGvXpV7UfvwZ7dHIcliWB4p'
-    '9WpewNXrSk7tPpTS/buyTS5cRPPrOHZfT9qrmg0nSK+xjL2/U76mqm1W5RuL3aDvvPqYePcToSatb5bWNktrOjyu'
-    'sSOoLddt8JvXGM13PA72s9auNZZqdPC5Nl08lZk/le3qmhQzJJUjJTk7YUr7goab8iXhxS4p7mlbBkh6ipYAh1ey'
-    'ZJqcU35wXBWx02KB/PCqiEav6sQSvys8Fdl9PblibHv2iqzacpMBcVWtXOCLgFVVo/SUbfKifO/H4GT7sW5RTtXs'
-    'tkRfCbBmeGj93vFHnYnnT1pO35+1Ou2O0+r7o3Zr5Pttd+a7znTsfSbliThx/SKAc5hgsim/+6DmD77/kGzfsNwK'
-    'aGJT9W7CVmT1/QfXa/7+g/SKlOXN3I438iatydTttjretNvq99qj1sTrTr2RrOTd+egzC1wosDueTudz32t1JxLX'
-    'cUZ+azRuT1rd/mzszd1ZZ+pIcBmIK7H9v81Rpevu/wBQSwECFAMUAAAACABKjnpdViI+fg8BAAAiAwAAEwAAAAAA'
-    'AAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnhtbFBLAQIUAxQAAAAIAEqOel2b/TfqrQAAACkBAAALAAAAAAAA'
-    'AAAAAACAAUABAABfcmVscy8ucmVsc1BLAQIUAxQAAAAIAEqOel1Bw5vlmAIAAGkSAAARAAAAAAAAAAAAAACAARYC'
-    'AAB3b3JkL2RvY3VtZW50LnhtbFBLAQIUAxQAAAAIAEqOel1c8sFrywAAACECAAAcAAAAAAAAAAAAAACAAd0EAAB3'
-    'b3JkL19yZWxzL2RvY3VtZW50LnhtbC5yZWxzUEsBAhQDFAAAAAgASo56XagaI6r3AQAAcQQAAA8AAAAAAAAAAAAA'
-    'AIAB4gUAAHdvcmQvc3R5bGVzLnhtbFBLAQIUAxQAAAAIAEqOel2mxt4wPwEAAGEDAAARAAAAAAAAAAAAAACAAQYI'
-    'AAB3b3JkL3NldHRpbmdzLnhtbFBLAQIUAxQAAAAIAEqOel3QVXaS+QYAAA0iAAAVAAAAAAAAAAAAAACAAXQJAAB3'
-    'b3JkL3RoZW1lL3RoZW1lMS54bWxQSwUGAAAAAAcABwDCAQAAoBAAAAAA'
+    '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'
 )
 
 _WORD_LIST_START = re.compile(r"^\s*(?:\d+(?:\)\.?|[.)])|\(\d+\)|[a-zA-Z][.)]|[-\u2022\u25cf\u25aa\u2023])\s*")
@@ -426,7 +449,17 @@ def note_table_blocks(note_text, action_phrases=()):
     """Describe the retained note as ordered, editable Word layout blocks."""
     if not isinstance(note_text, str) or not note_text.strip():
         raise ValueError("There is no updated note to export.")
+    note_text = note_text.replace("\r\n", "\n").replace("\r", "\n")
     blocks = []
+    # Separate the fixed template before parsing the patient's actual note.
+    # Pasted subjective and exam findings remain excluded by update_note.
+    if note_text.startswith(ATTESTATION_BLOCK + "\n"):
+        for index, (title, rows) in enumerate(ATTESTATION_TABLES, start=3):
+            blocks.append({
+                "kind": title.lower().replace(" ", "_"), "heading": title,
+                "template_index": index, "rows": rows,
+            })
+        note_text = note_text[len(ATTESTATION_BLOCK):].lstrip("\n")
     kind, heading, lines = None, "", []
 
     def flush():
@@ -441,7 +474,7 @@ def note_table_blocks(note_text, action_phrases=()):
             blocks.append({"kind": "plan_body", "heading": "", "lines": kept_lines})
         lines = []
 
-    for line in note_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for line in note_text.split("\n"):
         section = identify_heading(line)
         if section in ("attestation", "assessment", "indications", "plan", "critical_care_time"):
             flush()
@@ -465,7 +498,7 @@ def build_word_note(note_text, action_phrases=()):
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
-    from docx.shared import Pt
+    from docx.shared import Inches
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
@@ -537,20 +570,26 @@ def build_word_note(note_text, action_phrases=()):
         return table
 
     blocks = note_table_blocks(note_text, action_phrases=action_phrases)
-    if not blocks or blocks[0]["kind"] != "attestation":
+    if blocks and "template_index" in blocks[0]:
+        # Match the sample's half-inch margins around the fixed-width tables.
+        page = document.sections[0]
+        page.top_margin = page.bottom_margin = Inches(0.5)
+        page.left_margin = page.right_margin = Inches(0.5)
+    elif not blocks or blocks[0]["kind"] != "attestation":
         insert_spacer()
     for block in blocks:
         kind = block["kind"]
-        if kind == "attestation":
-            table = insert_table(0, block["heading"], block["lines"], keep_rows=True)
-            # The sample uses the assessment layout with a taller, unshaded body.
-            title_props = table.rows[0]._tr.get_or_add_trPr()
-            for height in title_props.findall(qn("w:trHeight")):
-                title_props.remove(height)
-            table.rows[1].height = Pt(30)
-            cell_props = table.cell(1, 0)._tc.tcPr
-            for shading in cell_props.findall(qn("w:shd")):
-                cell_props.remove(shading)
+        if "template_index" in block:
+            element = deepcopy(prototypes[block["template_index"]])
+            body.insert_element_before(element, "w:sectPr")
+            table = Table(element, document)
+            fill_cell(table.cell(0, 0), [block["heading"]], is_heading=True)
+            for row_index, row in enumerate(block["rows"], start=1):
+                for col_index, value in enumerate(row):
+                    fill_cell(table.cell(row_index, col_index), [value])
+            insert_spacer()
+        elif kind == "attestation":
+            insert_table(0, block["heading"], block["lines"])
         elif kind == "assessment":
             insert_table(0, block["heading"], block["lines"], add_spacer=False)
         elif kind == "critical_care_time" or (kind == "indications" and block["heading"]):
@@ -619,18 +658,32 @@ def build_table_preview(word_bytes):
             blocks.append(paragraph_html(Paragraph(element, document)))
         elif element.tag == qn("w:tbl"):
             table = Table(element, document)
+            columns = ""
+            if len(table.columns) > 1:
+                widths = [column.width or 1 for column in table.columns]
+                total = sum(widths)
+                columns = "<colgroup>" + "".join(
+                    f'<col style="width:{100 * width / total:.3f}%">' for width in widths
+                ) + "</colgroup>"
             rows = []
             for row in table.rows:
                 cells = []
+                # python-docx repeats a merged cell once per grid column.
+                previous_cell = None
                 for cell in row.cells:
+                    if cell._tc is previous_cell:
+                        continue
+                    previous_cell = cell._tc
+                    span = cell._tc.grid_span
+                    colspan = f' colspan="{span}"' if span > 1 else ""
                     shading = cell._tc.tcPr.find(qn("w:shd"))
                     fill = shading.get(qn("w:fill"), "FFFFFF") if shading is not None else "FFFFFF"
                     if not re.fullmatch(r"[0-9A-Fa-f]{6}", fill):
                         fill = "FFFFFF"
                     contents = "".join(paragraph_html(p) for p in cell.paragraphs)
-                    cells.append(f'<td style="background-color:#{fill}">{contents}</td>')
+                    cells.append(f'<td{colspan} style="background-color:#{fill}">{contents}</td>')
                 rows.append("<tr>" + "".join(cells) + "</tr>")
-            blocks.append("<table>" + "".join(rows) + "</table>")
+            blocks.append("<table>" + columns + "".join(rows) + "</table>")
     return """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <style>
   body { margin: 0; padding: 12px; background: white; color: black;
@@ -714,9 +767,11 @@ def main():
     attestation_choice = st.radio(
         "Attestation", (INCLUDE_ATTESTATION, NO_ATTESTATION),
         key="attestation_choice", horizontal=True,
+        help="This choice applies to the whole template above Assessment.",
     )
     include_attestation = attestation_choice == INCLUDE_ATTESTATION
     if include_attestation:
+        st.caption("Includes Subjective, Interval Events, Review of Systems, Objective and Physical Examination.")
         st.caption(ATTESTATION_TEXT)
 
     current_input = (note_input, source, replacement, input_mode, include_attestation)

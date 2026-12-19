@@ -16,7 +16,16 @@ PHRASES = ("Continue", "Will continue", "We will continue", "We shall continue")
 CUSTOM = "Custom phrase"
 FULL_NOTE = "Assessment, indications, and plan"
 PLAN_ONLY = "Plan only"
-WORD_FORMAT_VERSION = 5
+WORD_FORMAT_VERSION = 6
+
+INCLUDE_ATTESTATION = "Include attestation"
+NO_ATTESTATION = "No attestation"
+ATTESTATION_TEXT = (
+    "I personally examined the patient separately and discussed the case with the "
+    "resident/physician assistant and with any services involved in a multidisciplinary "
+    "fashion. I agree with the resident/physician's assistant documentation with any "
+    "exceptions noted below."
+)
 
 _INDICATIONS = (
     r"(?:CLINICAL\s+)?INDICATIONS\s+FOR\s+"
@@ -39,10 +48,10 @@ _EXCLUDED = (
     r"PATIENT\s+(?:INFORMATION|INFO)|DIAGNOSES|SUBJECTIVE|OBJECTIVE"
     r"|INTERVAL\s+EVENTS|OVERNIGHT\s+EVENTS|REVIEW\s+OF\s+SYSTEMS|ROS"
     r"|PHYSICAL\s+EXAM(?:INATION)?|PE|VITAL\s+SIGNS"
-    r"|ATTESTATION|TIME\s+SPENT"
+    r"|(?:ATTENDING(?:\s+PHYSICIAN)?|PHYSICIAN)\s+ATTESTATION|TIME\s+SPENT"
 )
 _HEADINGS = re.compile(
-    rf"^(?P<label>ASSESSMENT|PLAN|{_INDICATIONS}|CLINICAL\s+INDICATIONS|{_EXCLUDED})"
+    rf"^(?P<label>ATTESTATION|ASSESSMENT|PLAN|{_INDICATIONS}|CLINICAL\s+INDICATIONS|{_EXCLUDED})"
     r"\s*(?::\s*(?P<body>.*))?$",
     re.IGNORECASE,
 )
@@ -97,10 +106,8 @@ def identify_heading(line):
     if not match:
         return None
     label = re.sub(r"\s+", " ", match.group("label")).upper()
-    if label == "ASSESSMENT":
-        return "assessment"
-    if label == "PLAN":
-        return "plan"
+    if label in ("ATTESTATION", "ASSESSMENT", "PLAN"):
+        return label.lower()
     if "INDICATIONS" in label:
         return "indications"
     return "excluded"
@@ -144,8 +151,11 @@ def replace_plan_starters(text, source_phrase, replacement_phrase):
     return starter.sub(substitute, text), replacements
 
 
-def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will continue", input_mode=FULL_NOTE):
-    """Retain critical care time and other included sections. Edit only the plan.
+def update_note(
+    raw_text, source_phrase="Continue", replacement_phrase="Will continue",
+    input_mode=FULL_NOTE, *, include_attestation=True,
+):
+    """Optionally prepend the sample attestation. Edit only the plan.
 
     A full-note paste needs a separate PLAN heading. Plan-only input is explicit
     so an unrecognized full note is never silently treated as a plan.
@@ -186,7 +196,8 @@ def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will con
         if line:
             awaiting_time = heading == "critical_care_time" and not _heading_parts(line)[1]
         if heading:
-            current_section = None if heading == "excluded" else heading
+            # Never copy a prior attestation, even when updating our own output.
+            current_section = None if heading in ("excluded", "attestation") else heading
             if current_section and current_section not in sections:
                 sections.append(current_section)
         # Keep a standalone time statement even within an excluded attestation.
@@ -207,6 +218,9 @@ def update_note(raw_text, source_phrase="Continue", replacement_phrase="Will con
     result = re.sub(r"\n{3,}", "\n\n", "\n".join(output)).strip()
     if not result:
         raise ValueError("No assessment, clinical indications, plan, or critical care time was found.")
+    if include_attestation:
+        result = f"ATTESTATION\n{ATTESTATION_TEXT}\n\n{result}"
+        sections.insert(0, "attestation")
     return NoteResult(result, replacements, tuple(sections))
 
 
@@ -429,13 +443,13 @@ def note_table_blocks(note_text, action_phrases=()):
 
     for line in note_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         section = identify_heading(line)
-        if section in ("assessment", "indications", "plan", "critical_care_time"):
+        if section in ("attestation", "assessment", "indications", "plan", "critical_care_time"):
             flush()
             kind = section
             heading, inline = _heading_parts(line)
             if inline:
                 lines.append(inline)
-        elif kind in (None, "plan") and _is_time_statement(line):
+        elif kind in (None, "attestation", "plan") and _is_time_statement(line):
             # Keep an unlabelled statement intact in its own time table.
             flush()
             blocks.append({"kind": "critical_care_time", "heading": "", "lines": [line]})
@@ -451,6 +465,7 @@ def build_word_note(note_text, action_phrases=()):
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml.ns import qn
+    from docx.shared import Pt
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
@@ -462,7 +477,6 @@ def build_word_note(note_text, action_phrases=()):
     for child in list(body):
         if child.tag != qn("w:sectPr"):
             body.remove(child)
-    body.insert_element_before(deepcopy(spacer), "w:sectPr")
 
     def fill_paragraph(element, text, bold=None, keep_next=False):
         paragraph = Paragraph(element, document)
@@ -520,10 +534,24 @@ def build_word_note(note_text, action_phrases=()):
                     height.set(qn("w:hRule"), "atLeast")
         if add_spacer:
             insert_spacer()
+        return table
 
-    for block in note_table_blocks(note_text, action_phrases=action_phrases):
+    blocks = note_table_blocks(note_text, action_phrases=action_phrases)
+    if not blocks or blocks[0]["kind"] != "attestation":
+        insert_spacer()
+    for block in blocks:
         kind = block["kind"]
-        if kind == "assessment":
+        if kind == "attestation":
+            table = insert_table(0, block["heading"], block["lines"], keep_rows=True)
+            # The sample uses the assessment layout with a taller, unshaded body.
+            title_props = table.rows[0]._tr.get_or_add_trPr()
+            for height in title_props.findall(qn("w:trHeight")):
+                title_props.remove(height)
+            table.rows[1].height = Pt(30)
+            cell_props = table.cell(1, 0)._tc.tcPr
+            for shading in cell_props.findall(qn("w:shd")):
+                cell_props.remove(shading)
+        elif kind == "assessment":
             insert_table(0, block["heading"], block["lines"], add_spacer=False)
         elif kind == "critical_care_time" or (kind == "indications" and block["heading"]):
             if kind == "critical_care_time" and not block["lines"]:
@@ -634,6 +662,7 @@ def main():
         "note_result": None,
         "note_error": "",
         "input_mode": FULL_NOTE,
+        "attestation_choice": INCLUDE_ATTESTATION,
         "source_choice": "Continue",
         "replacement_choice": "Will continue",
         "custom_source": "",
@@ -654,7 +683,7 @@ def main():
             "Clear for next patient",
             key=key,
             on_click=clear_note,
-            help="Clear the note, room label, preview and download. Keep your wording choices and input mode.",
+            help="Clear the note, room label, preview and download. Keep your attestation, wording and input choices.",
         )
 
     mode_column, label_column, clear_column = st.columns((3, 2, 1.6))
@@ -682,14 +711,25 @@ def main():
         )
     st.caption("Only plan instructions are edited. Critical care time is kept as entered when included.")
 
-    current_input = (note_input, source, replacement, input_mode)
+    attestation_choice = st.radio(
+        "Attestation", (INCLUDE_ATTESTATION, NO_ATTESTATION),
+        key="attestation_choice", horizontal=True,
+    )
+    include_attestation = attestation_choice == INCLUDE_ATTESTATION
+    if include_attestation:
+        st.caption(ATTESTATION_TEXT)
+
+    current_input = (note_input, source, replacement, input_mode, include_attestation)
     generate = st.button("Update note", type="primary")
 
     if generate:
         st.session_state["note_result"] = None
         st.session_state["note_error"] = ""
         try:
-            result = update_note(note_input, source, replacement, input_mode)
+            result = update_note(
+                note_input, source, replacement, input_mode,
+                include_attestation=include_attestation,
+            )
             word_bytes = build_word_note(result.text, action_phrases=(source, replacement))
             st.session_state["note_result"] = {
                 "text": result.text,
@@ -719,7 +759,7 @@ def main():
         saved = None
         st.info("Select Update note to prepare your Word download.")
     if saved and saved["input"] != current_input:
-        st.info("The note or wording choices have changed. Select Update note to refresh the result.")
+        st.info("The note or your choices have changed. Select Update note to refresh the result.")
     elif saved:
         count = saved["replacements"]
         if count:
